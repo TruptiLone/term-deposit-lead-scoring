@@ -187,6 +187,41 @@ What this shows:
 
 The gateway adds validation, feature encoding and an extra HTTP hop, so it is slower than calling Triton directly, and it degrades faster under load. Part of the cost is Python and JSON overhead, and part is the three processes sharing two cores. I have not profiled to separate the two.
 
+### perf_analyzer: Triton directly, batching on vs. off (Dec 2026)
+
+Measured with NVIDIA **perf_analyzer** 2.61 (`benchmark/run_perf_analyzer.sh`): one customer per request (`-b 1`), 200 realistic customers as input, 5-second measurement windows until stable. Triton ran through PyTriton (`serving/pytriton_server.py`) on a 4-core Xeon VM, with perf_analyzer on the same machine. The LLM was not involved.
+
+![perf_analyzer chart](benchmark/perf_results/perf_analyzer.png)
+
+| Concurrency | Off req/s | On req/s | Change | p99 ms (off -> on) | Avg batch (on) |
+|---|---|---|---|---|---|
+| 1 | 274 | 109 | -60% | 5.4 -> 12.3 | 1.0 |
+| 4 | 610 | 406 | -33% | 9.5 -> 13.0 | 4.0 |
+| 8 | 612 | 1,395 | +128% | 18.4 -> 7.8 | 8.0 |
+| 16 | 651 | 2,369 | +264% | 32.2 -> 9.8 | 8.0 |
+| 32 | 640 | 2,738 | +328% | 65.0 -> 20.0 | 10.6 |
+| 64 | 633 | 3,109 | +391% | 123.6 -> 34.0 | 20.7 |
+
+Full table with queue and compute time: [`benchmark/perf_results/summary.md`](benchmark/perf_results/summary.md).
+
+What this shows:
+
+- **Batching off tops out at about 630 req/s**, whatever the load. Each call costs about 3 ms of compute and only 2 instances run at once, so extra requests just wait in the queue (97 ms of queue time at 64 concurrent).
+- **Batching on keeps scaling** (to about 3,100 req/s at 64) because Triton groups requests: perf_analyzer reports an average batch of 8 at 8 to 16 concurrent and 21 at 64, while compute per batch only grows from 3 ms to 13 ms.
+- **At low load batching costs latency.** With 1 or 4 requests in flight, Triton waits the full 5 ms `max_queue_delay` hoping to fill a preferred batch (8, 16, 32) that never arrives, so it is slower than no batching. The fix is a shorter queue delay, or a preferred size that matches real traffic.
+- These match the direction of the 2-core Codespace run above but are larger, because this machine had 4 cores and perf_analyzer (C++) adds less client overhead than the Python load test.
+
+Caveats: PyTriton runs the ONNX model in Triton's Python backend, so the ~3 ms per call includes Python overhead that the native `onnxruntime` backend (Docker route) would not have. Single run per setting, on a shared VM. Compare the two modes with each other, not with other machines.
+
+Run it yourself (Triton must be running on port 8000):
+
+```bash
+bash benchmark/run_perf_analyzer.sh       # about 4 minutes
+python3 benchmark/summarize_perf.py       # table + chart in benchmark/perf_results/
+```
+
+perf_analyzer's pip package needs Linux with glibc 2.39+ (Ubuntu 24.04). On older systems such as the default Codespace, the script runs it inside an Ubuntu 24.04 Docker container automatically. In Colab, Step 12 of `notebooks/03_full_demo_colab.ipynb` runs it, and Step 13 benchmarks the LLM separately with `vllm bench serve` (time to first token, time per token).
+
 ### Reproduce
 
 ```bash
@@ -217,7 +252,7 @@ llm/                                        CPU fallback for the explainer (Open
 ui/                                         Gradio page
 scripts/                                    start/stop the CPU demo (Codespaces)
 tests/                                      gateway tests with fake Triton and LLM
-benchmark/                                  async load test + raw results
+benchmark/                                  async load test, perf_analyzer script + raw results
 .devcontainer/                              Codespaces setup with Docker, forwards ports 7860/8080/8000
 ```
 

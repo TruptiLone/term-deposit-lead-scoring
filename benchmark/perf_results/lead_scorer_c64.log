@@ -1,0 +1,28 @@
+ Successfully read data for 1 stream/streams with 200 step/steps.
+*** Measurement Settings ***
+  Batch size: 1
+  Service Kind: TRITON
+  Using "time_windows" mode for stabilization
+  Stabilizing using average latency and throughput
+  Measurement window: 5000 msec
+  Latency limit: 0 msec
+  Concurrency limit: 64 concurrent requests
+  Using synchronous calls for inference
+
+Request concurrency: 64
+  Client: 
+    Request count: 56088
+    Throughput: 3109.29 infer/sec
+    Avg latency: 20532 usec (standard deviation 5426 usec)
+    p50 latency: 20165 usec
+    p90 latency: 27916 usec
+    p95 latency: 30285 usec
+    p99 latency: 33959 usec
+    Avg HTTP time: 20529 usec (send/recv 59 usec + response wait 20470 usec)
+  Server: 
+    Inference count: 56102
+    Execution count: 2714
+    Successful request count: 56102
+    Avg request latency: 19881 usec (overhead 18 usec + queue 5726 usec + compute input 337 usec + compute infer 13095 usec + compute output 704 usec)
+Inferences/Second vs. Client Average Batch Latency
+Concurrency: 64, throughput: 3109.29 infer/sec, latency 20532 usec
