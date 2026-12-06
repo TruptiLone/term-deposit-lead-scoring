@@ -1,0 +1,4 @@
+# Triton without Docker. PyTriton needs Python 3.8 to 3.12 and numpy < 2.
+nvidia-pytriton
+numpy<2
+onnxruntime

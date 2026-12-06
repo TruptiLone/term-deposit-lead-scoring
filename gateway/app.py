@@ -24,6 +24,8 @@ MAX_BATCH = 64  # keep in sync with max_batch_size in config.pbtxt
 VLLM_URL = os.getenv("VLLM_URL", "").rstrip("/")
 VLLM_API_KEY = os.getenv("VLLM_API_KEY", "")
 VLLM_MODEL = os.getenv("VLLM_MODEL", "explainer")
+# vLLM on a GPU answers in about a second; the CPU fallback (llm/cpu_server.py) can take 10-30 s.
+VLLM_TIMEOUT = float(os.getenv("VLLM_TIMEOUT", "60"))
 
 # ---- Feature layout, loaded from the file saved by the training notebook ----------------
 _meta = json.loads(METADATA_PATH.read_text())
@@ -120,6 +122,17 @@ def encode(customer: Customer) -> list[float]:
     return row
 
 
+async def llm_status(llm: httpx.AsyncClient | None) -> str:
+    """For /health only. The gateway works without the LLM, so this never fails the check."""
+    if llm is None:
+        return "not configured (VLLM_URL is not set)"
+    try:
+        ok = (await llm.get("/health", timeout=5.0)).status_code == 200
+    except httpx.HTTPError:
+        ok = False
+    return "ready" if ok else "not reachable (scores still work)"
+
+
 async def triton_ready(client: httpx.AsyncClient) -> bool:
     try:
         return (await client.get("/v2/health/ready")).status_code == 200
@@ -195,7 +208,7 @@ async def lifespan(app: FastAPI):
     app.state.client = httpx.AsyncClient(base_url=TRITON_URL, timeout=10.0)
     app.state.llm = (
         httpx.AsyncClient(base_url=VLLM_URL, headers={"Authorization": f"Bearer {VLLM_API_KEY}"},
-                          timeout=60.0)
+                          timeout=VLLM_TIMEOUT)
         if VLLM_URL else None
     )
     yield
@@ -211,7 +224,8 @@ app = FastAPI(title="Term-Deposit Lead Scoring Gateway", lifespan=lifespan)
 async def health(request: Request):
     ready = await triton_ready(request.app.state.client)
     body = {"status": "ok" if ready else "triton_unavailable", "triton_ready": ready,
-            "model": MODEL_NAME, "threshold": round(THRESHOLD, 4)}
+            "model": MODEL_NAME, "threshold": round(THRESHOLD, 4),
+            "llm": await llm_status(request.app.state.llm)}
     if not ready:
         raise HTTPException(status_code=503, detail=body)
     return body
