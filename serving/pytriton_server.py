@@ -17,7 +17,7 @@ import numpy as np
 import onnxruntime as ort
 from pytriton.decorators import batch
 from pytriton.model_config import DynamicBatcher, ModelConfig, Tensor
-from pytriton.triton import Triton, TritonConfig
+from pytriton.triton import Triton, TritonConfig, TritonSecurityConfig
 
 REPO = Path(__file__).resolve().parent.parent
 ONNX_PATH = REPO / "model_repository" / "lead_scorer" / "1" / "model.onnx"
@@ -48,8 +48,11 @@ def main():
                                       preferred_batch_size=[8, 16, 32]),
         "lead_scorer_nobatch": None,
     }
-    config = TritonConfig(http_port=8000, grpc_port=8001, metrics_port=8002)
-    with Triton(config=config) as triton:
+    config = TritonConfig(http_port=8000, grpc_port=8001, metrics_port=8002, allow_metrics=True)
+    # PyTriton locks the statistics API by default. perf_analyzer reads it to split latency into
+    # queue time and compute time, so open it (the Docker route has it open already).
+    security = TritonSecurityConfig(restricted_endpoints=["shared-memory", "model-repository", "trace", "logging"])
+    with Triton(config=config, security_config=security) as triton:
         for name, batcher in models.items():
             triton.bind(model_name=name,
                         infer_func=[make_infer() for _ in range(N_INSTANCES)],
