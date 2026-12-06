@@ -5,5 +5,11 @@
     "ghcr.io/devcontainers/features/docker-in-docker:2": {
       "moby": false
     }
+  },
+  "forwardPorts": [7860, 8080, 8000],
+  "portsAttributes": {
+    "7860": { "label": "Gradio page", "onAutoForward": "openBrowser" },
+    "8080": { "label": "Gateway API" },
+    "8000": { "label": "Triton HTTP" }
   }
 }

@@ -1,0 +1,8 @@
+# CPU fallback for the explainer (llm/cpu_server.py).
+# Install PyTorch from the CPU-only index FIRST, so pip does not download the multi-GB CUDA build:
+#   python3 -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   python3 -m pip install -r llm/requirements-cpu.txt
+torch
+transformers
+fastapi
+uvicorn
