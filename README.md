@@ -202,7 +202,7 @@ Measured with NVIDIA **perf_analyzer** 2.61 (`benchmark/run_perf_analyzer.sh`): 
 | 32 | 640 | 2,738 | +328% | 65.0 -> 20.0 | 10.6 |
 | 64 | 633 | 3,109 | +391% | 123.6 -> 34.0 | 20.7 |
 
-Full table with queue and compute time: [`benchmark/perf_results/summary.md`](benchmark/perf_results/summary.md).
+Full table with queue and compute time: [`benchmark/perf_results/summary.md`](benchmark/perf_results/summary.md). Row-by-row explanation of the batching-on run (why batches stay at 8, CPU contention, Little's law): [`docs/perf-analyzer-batching-analysis.md`](docs/perf-analyzer-batching-analysis.md) ([PDF](docs/perf-analyzer-batching-analysis.pdf)).
 
 What this shows:
 
