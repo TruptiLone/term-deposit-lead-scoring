@@ -1,4 +1,4 @@
-"""Gateway tests with fake Triton and fake LLM servers (no Docker, GPU or model needed).
+"""Gateway tests with a fake Triton server (no Docker or model server needed).
 
     python3 -m pip install -r gateway/requirements.txt pytest
     python3 -m pytest tests -q
@@ -29,24 +29,10 @@ def fake_triton(p_yes=0.42):
     return httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://triton")
 
 
-def fake_llm(mode="ok"):
-    def handler(request: httpx.Request) -> httpx.Response:
-        if mode == "down":
-            raise httpx.ConnectError("connection refused")
-        if request.url.path == "/health":
-            return httpx.Response(200)
-        body = json.loads(request.content)
-        assert body["model"] == gw.VLLM_MODEL
-        assert body["messages"][0]["role"] == "system"
-        return httpx.Response(200, json={"choices": [{"message": {"content": "  Two sentences.  "}}]})
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://llm")
-
-
 @pytest.fixture
 def client():
     with TestClient(gw.app) as c:
         gw.app.state.client = fake_triton()
-        gw.app.state.llm = fake_llm()
         yield c
 
 
@@ -57,37 +43,15 @@ def test_score(client):
     assert r.json()["decision"] == "call"  # 0.42 >= 0.178
 
 
-def test_explain_with_llm(client):
-    r = client.post("/explain", json=CUSTOMER)
+def test_score_batch(client):
+    r = client.post("/score/batch", json={"customers": [CUSTOMER] * 70})  # > 64, so two Triton calls
     assert r.status_code == 200
-    body = r.json()
-    assert body["probability"] == 0.42
-    assert body["explanation"] == "Two sentences."
-    assert body["llm_error"] is None
+    assert len(r.json()["results"]) == 70
 
 
-def test_explain_when_llm_down_still_scores(client):
-    gw.app.state.llm = fake_llm("down")
-    r = client.post("/explain", json=CUSTOMER)
-    assert r.status_code == 200
-    body = r.json()
-    assert body["probability"] == 0.42 and body["decision"] == "call"
-    assert body["explanation"] is None
-    assert "ConnectError" in body["llm_error"]
-
-
-def test_explain_when_llm_not_configured(client):
-    gw.app.state.llm = None
-    body = client.post("/explain", json=CUSTOMER).json()
-    assert body["explanation"] is None and "VLLM_URL" in body["llm_error"]
-
-
-def test_health_reports_llm(client):
-    assert client.get("/health").json()["llm"] == "ready"
-    gw.app.state.llm = fake_llm("down")
+def test_health(client):
     r = client.get("/health")
-    assert r.status_code == 200  # the LLM is optional, so health stays green
-    assert r.json()["llm"].startswith("not reachable")
+    assert r.status_code == 200 and r.json()["triton_ready"] is True
 
 
 def test_duration_is_rejected(client):

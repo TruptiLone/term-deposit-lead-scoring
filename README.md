@@ -1,6 +1,6 @@
 # Term-Deposit Lead Scoring
 
-A bank phones customers about a term deposit, and only about 12% say yes. This project takes a customer's profile, predicts how likely they are to say yes, and serves that prediction the way a production system would: a model server, an API in front of it, load testing, and an LLM that writes a short plain-English note for each score.
+A bank phones customers about a term deposit, and only about 12% say yes. This project takes a customer's profile, predicts how likely they are to say yes, and serves that prediction the way a production system would: a model server, an API in front of it, and load testing.
 
 **What I built**
 
@@ -8,55 +8,45 @@ A bank phones customers about a term deposit, and only about 12% say yes. This p
 - Served it with **NVIDIA Triton Inference Server** in Docker, with dynamic batching.
 - Put a **FastAPI** gateway in front that accepts a customer as normal JSON and returns a probability and a "call" or "skip" decision.
 - Wrote an async **benchmark** and measured what dynamic batching does to latency and throughput.
-- Added an `/explain` endpoint that asks an LLM served by **vLLM** for a short note on each score, with a CPU fallback when there is no GPU.
-- Built a **Gradio** web page to try it: fill in a customer, get the score and the note.
+- Load-tested Triton with NVIDIA **perf_analyzer**: dynamic batching on vs. off from 1 to 64 concurrent requests.
 
-> **Status:** model, Triton serving, gateway and benchmark are done and measured. `/explain`, the CPU LLM fallback and the Gradio page are covered by tests with fake servers (`tests/`) and were run end to end on CPU (real ONNX model on Triton via PyTriton). The vLLM server has been run on a Colab T4 GPU; `notebooks/03_full_demo_colab.ipynb` runs the whole stack there in one go.
+> **Status:** model, Triton serving, gateway and both benchmarks are done and measured. The gateway has tests with a fake Triton (`tests/`).
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    U["Gradio page<br/>(ui/app.py)"] --> A
     A["Customer JSON"] --> B["FastAPI gateway<br/>validate, one-hot encode,<br/>apply threshold"]
     B --> C["NVIDIA Triton<br/>ONNX model<br/>dynamic batching"]
     C --> B
     B --> D["Probability +<br/>call / skip"]
-    B -. "/explain only" .-> E["vLLM server (GPU, Colab T4)<br/>or CPU fallback"]
-    E -.-> B
+    P["perf_analyzer"] -. "load test" .-> C
 ```
 
 - **Gateway** (`gateway/app.py`): checks the input, turns words like `job: management` into the 50 numbers the model was trained on, calls Triton, and applies the tuned decision threshold. It rejects the `duration` field on purpose (see below).
 - **Triton** (`model_repository/`): runs `model.onnx`. `lead_scorer` has dynamic batching on; `lead_scorer_nobatch` is the same model with it off, for comparison.
-- **vLLM** (optional): serves a small open model that writes two sentences about a score. Scoring never depends on it: if the LLM is down, `/explain` still returns the score.
-- **CPU fallback** (`llm/cpu_server.py`): when there is no GPU, a small FastAPI server runs `Qwen2.5-0.5B-Instruct` with Hugging Face Transformers and answers the same OpenAI-style `/v1/chat/completions` call. The gateway does not know or care which one it is talking to.
-- **Gradio page** (`ui/app.py`): a form for one customer that calls the gateway's `/explain` and shows the score, call/skip, the LLM note and timings. It only talks to the gateway.
+- **PyTriton** (`serving/pytriton_server.py`): the same two models on Triton without Docker, for Colab or a small Codespace. PyTriton is a pip package that ships the real Triton server binary, with the same HTTP API.
 
-## Run the full demo with the Gradio page
+## Run it without Docker (Colab or Codespaces)
 
-Pick one route. Both start the same four pieces: Triton, the LLM explainer, the gateway and the Gradio page.
+Both routes start Triton through PyTriton and the gateway, then let you run perf_analyzer.
 
-### Route A: Google Colab (recommended, real vLLM on a free GPU)
+### Route A: Google Colab
 
-1. Open [`notebooks/03_full_demo_colab.ipynb`](notebooks/03_full_demo_colab.ipynb) in Colab (File > Open notebook > GitHub, paste this repo's URL).
-2. Runtime > Change runtime type > **T4 GPU**.
-3. Run the cells one by one. Step 9 prints a public `https://....gradio.live` link: open it.
-4. Step 10 stops the LLM to show that scoring still works without it.
+1. Open [`notebooks/02_serve_and_benchmark_colab.ipynb`](notebooks/02_serve_and_benchmark_colab.ipynb) in Colab (File > Open notebook > GitHub, paste this repo's URL). The default CPU runtime is fine.
+2. Run the cells one by one: install, start Triton, start the gateway, try the API, then Step 8 runs perf_analyzer and shows the results table and chart.
 
-Colab cannot run Docker, so Triton runs through **PyTriton** (`serving/pytriton_server.py`), a pip package that ships the real Triton server binary with the same HTTP API. No GPU? The notebook switches to the CPU fallback by itself.
-
-### Route B: GitHub Codespaces (CPU only, one command)
+### Route B: GitHub Codespaces
 
 1. Code > Codespaces > Create codespace on `main`.
 2. In the terminal:
    ```bash
-   bash scripts/start_demo_cpu.sh
+   bash scripts/start_demo.sh            # Triton (PyTriton) on :8000 + gateway on :8080
+   bash benchmark/run_perf_analyzer.sh   # about 4 minutes
+   python3 benchmark/summarize_perf.py   # table + chart
    ```
-   The first run takes about 5 minutes (packages plus a 1 GB model download). It uses PyTriton instead of the 15 GB Triton Docker image, so it fits on a small Codespace disk.
-3. When it says `All running`, open the **PORTS** tab and click the globe next to port **7860**.
-4. Stop with `bash scripts/stop_demo.sh`. Logs are in `logs/`.
-
-On a 2-core Codespace the CPU model takes roughly 10 to 30 seconds per note; the score itself still comes back in milliseconds.
+   This avoids the 15 GB Triton Docker image, so it fits on a small Codespace disk.
+3. Stop with `bash scripts/stop_demo.sh`. Logs are in `logs/`.
 
 ### Tests
 
@@ -65,7 +55,7 @@ python3 -m pip install -r gateway/requirements.txt pytest
 python3 -m pytest tests -q
 ```
 
-The tests use fake Triton and fake LLM servers, so they need no Docker, GPU or model download. They cover `/score`, `/explain` with the LLM up, down and not configured, `/health`, and input validation.
+The tests use a fake Triton server, so they need no Docker or model server. They cover `/score`, `/score/batch`, `/health`, and input validation.
 
 ## Quick start
 
@@ -106,26 +96,13 @@ Example response:
 {"probability": 0.4551, "threshold": 0.178, "decision": "call", "triton_ms": 27.26}
 ```
 
-### Optional: LLM explanations
-
-`/explain` needs a vLLM server reachable over HTTP. I ran one on a free Colab T4 GPU and exposed it with a temporary tunnel. Point the gateway at it before starting:
-
-```bash
-export VLLM_URL="https://<your-tunnel>.trycloudflare.com"
-export VLLM_API_KEY="<the key printed by the server notebook>"
-uvicorn app:app --port 8080
-```
-
-Without `VLLM_URL`, `/explain` returns the score with `explanation: null`. To use the CPU fallback instead of vLLM, run `python llm/cpu_server.py` and set `VLLM_URL=http://localhost:8100` (and `VLLM_API_KEY` if you set `LLM_API_KEY` on the server).
-
 ## API
 
 | Endpoint | What it does |
 |---|---|
-| `GET /health` | `200` if the gateway can reach a ready Triton, else `503`. Also reports the LLM's state, which never fails the check |
+| `GET /health` | `200` if the gateway can reach a ready Triton, else `503` |
 | `POST /score` | One customer in, probability and `call`/`skip` out |
 | `POST /score/batch` | 1 to 1,000 customers; split into chunks of 64 for Triton |
-| `POST /explain` | Like `/score`, plus a short LLM-written note (needs vLLM) |
 
 Unknown category values return `422` with the list of allowed values. Triton unreachable returns `503`; a Triton error returns `502`.
 
@@ -189,7 +166,7 @@ The gateway adds validation, feature encoding and an extra HTTP hop, so it is sl
 
 ### perf_analyzer: Triton directly, batching on vs. off (Dec 2026)
 
-Measured with NVIDIA **perf_analyzer** 2.61 (`benchmark/run_perf_analyzer.sh`): one customer per request (`-b 1`), 200 realistic customers as input, 5-second measurement windows until stable. Triton ran through PyTriton (`serving/pytriton_server.py`) on a 4-core Xeon VM, with perf_analyzer on the same machine. The LLM was not involved.
+Measured with NVIDIA **perf_analyzer** 2.61 (`benchmark/run_perf_analyzer.sh`): one customer per request (`-b 1`), 200 realistic customers as input, 5-second measurement windows until stable. Triton ran through PyTriton (`serving/pytriton_server.py`) on a 4-core Xeon VM, with perf_analyzer on the same machine.
 
 ![perf_analyzer chart](benchmark/perf_results/perf_analyzer.png)
 
@@ -220,7 +197,7 @@ bash benchmark/run_perf_analyzer.sh       # about 4 minutes
 python3 benchmark/summarize_perf.py       # table + chart in benchmark/perf_results/
 ```
 
-perf_analyzer's pip package needs Linux with glibc 2.39+ (Ubuntu 24.04). On older systems such as the default Codespace, the script runs it inside an Ubuntu 24.04 Docker container automatically. In Colab, Step 12 of `notebooks/03_full_demo_colab.ipynb` runs it, and Step 13 benchmarks the LLM separately with `vllm bench serve` (time to first token, time per token).
+perf_analyzer's pip package needs Linux with glibc 2.39+ (Ubuntu 24.04). On older systems such as the default Codespace, the script runs it inside an Ubuntu 24.04 Docker container automatically. In Colab, Step 8 of `notebooks/02_serve_and_benchmark_colab.ipynb` runs it.
 
 ### Reproduce
 
@@ -235,29 +212,25 @@ Raw results are in `benchmark/results_*.json`.
 
 - The threshold and model comparison used the test split, so the reported numbers are slightly optimistic; a single train/test split was used.
 - Benchmarks ran on a shared 2-core CPU machine, once per setting. Use them to compare configurations, not as production capacity figures.
-- The LLM sees only the customer's details and the final score. It does **not** know what drove the model's prediction, so its note describes the profile and the recommendation, not the model's real reasons. Real reasons would need a feature-attribution method such as SHAP.
-- The vLLM server ran on a free Colab T4 behind a temporary tunnel, so it is a demo setup, not a deployment.
-- The CPU fallback handles one request at a time with no batching or paged KV cache. It is for demos without a GPU, not for load.
+- The perf_analyzer numbers come from PyTriton (Python backend), not the native ONNX Runtime backend in the Docker image, so absolute latencies include some Python overhead.
 
 ## Repo layout
 
 ```
 notebooks/01_train_and_export_model.ipynb   training, threshold tuning, ONNX export
-notebooks/02_vllm_explainer_server.ipynb    vLLM on a Colab T4 behind a cloudflared tunnel
-notebooks/03_full_demo_colab.ipynb          whole stack + Gradio link in one Colab
+notebooks/02_serve_and_benchmark_colab.ipynb Triton + gateway + perf_analyzer in Colab
 model_repository/                           Triton models (lead_scorer, lead_scorer_nobatch) + metadata.json
 serving/                                    PyTriton server: same Triton API without Docker
-gateway/                                    FastAPI gateway (/health, /score, /score/batch, /explain)
-llm/                                        CPU fallback for the explainer (OpenAI-compatible)
-ui/                                         Gradio page
-scripts/                                    start/stop the CPU demo (Codespaces)
-tests/                                      gateway tests with fake Triton and LLM
+gateway/                                    FastAPI gateway (/health, /score, /score/batch)
+scripts/                                    start/stop Triton + gateway without Docker (Codespaces)
+tests/                                      gateway tests with a fake Triton
 benchmark/                                  async load test, perf_analyzer script + raw results
-.devcontainer/                              Codespaces setup with Docker, forwards ports 7860/8080/8000
+.devcontainer/                              Codespaces setup with Docker, forwards ports 8080/8000
 ```
 
 ## Next steps
 
-1. Record `/explain` latency on the T4 (vLLM) next to the CPU fallback.
-2. Add feature-attribution (SHAP) so explanations reflect the model's actual drivers.
-3. Optional: run the stack on Kubernetes with `kind`.
+1. Run perf_analyzer against the Docker Triton image (native ONNX Runtime backend) and compare with PyTriton.
+2. Tune `max_queue_delay_microseconds` and `preferred_batch_size` for low traffic, where batching currently adds latency.
+3. Add feature attribution (SHAP) so each score comes with its main drivers.
+4. Optional: run the stack on Kubernetes with `kind`.
