@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Load-test Triton directly with NVIDIA perf_analyzer: dynamic batching on vs off.
-# The LLM is not involved; this measures only the lead-scoring model on Triton.
 #
 #   bash benchmark/run_perf_analyzer.sh            # from the repo root, Triton running on :8000
 #   LEVELS="1 8 32" bash benchmark/run_perf_analyzer.sh
