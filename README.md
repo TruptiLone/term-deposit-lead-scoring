@@ -169,6 +169,15 @@ What this shows:
 
 The table above again, rearranged so batching off and on sit next to each other for each load level. Same run: the Python load test (`benchmark/bench.py`) on the 2-core Codespace, one customer per request. The perf_analyzer run further down is a separate, cleaner measurement of the same comparison.
 
+**Summary**
+
+| Users | req/s on vs off | p99 on vs off | What's happening |
+|---|---|---|---|
+| 1 | 128 vs 355 | 17 vs 9 ms | Off wins. With batching on, each lone request waits the queue delay hoping for partners that never come. |
+| 8 | 451 vs 323 | 55 vs 118 ms | On wins: +40% throughput and half the tail. Requests arrive together, so batches fill. This is the sweet spot. |
+| 32 | 219 vs 212 | 697 vs 687 ms | About equal, and throughput fell below c=8. |
+| 64 | 187 vs 198 | 1,578 vs 1,392 ms | About equal, and worse again. |
+
 **Throughput (requests per second, higher is better)**
 
 | Concurrency | Batching off | Batching on | Change with batching |
