@@ -148,22 +148,35 @@ All numbers come from `benchmark/bench.py`: 2,000 requests per concurrency level
 
 ### Triton directly: dynamic batching on vs. off
 
-| Model | Concurrency | Req/s | p50 ms | p95 ms | p99 ms |
-|---|---|---|---|---|---|
-| batching on | 1 | 127.8 | 7.06 | 11.70 | 17.19 |
-| batching off | 1 | 355.2 | 2.50 | 4.93 | 8.80 |
-| batching on | 8 | 451.0 | 15.33 | 33.18 | 54.60 |
-| batching off | 8 | 322.5 | 15.09 | 69.51 | 117.70 |
-| batching on | 32 | 219.2 | 86.65 | 459.01 | 696.66 |
-| batching off | 32 | 212.1 | 98.22 | 452.75 | 687.12 |
-| batching on | 64 | 187.0 | 227.58 | 991.28 | 1577.81 |
-| batching off | 64 | 197.9 | 223.99 | 924.41 | 1391.66 |
+This run used the Python load test (`benchmark/bench.py`) on the 2-core Codespace. Each request carries one customer. The perf_analyzer run further down is a separate, cleaner measurement of the same comparison.
 
-What this shows:
+**Throughput (requests per second, higher is better)**
 
-- **Low load (1 request at a time):** dynamic batching adds about 4.5 ms of latency. This is consistent with the 5 ms `max_queue_delay_microseconds` setting, because Triton waits briefly for other requests that never arrive.
-- **Moderate load (8 concurrent):** batching gives about 40% more throughput and a much better tail (p99 55 ms vs. 118 ms).
-- **High load (32 and 64):** both configurations are saturated and perform about the same. On this 2-core machine the CPU is the limit, so the differences here are within what I would expect from run-to-run noise.
+| Concurrency | Batching off | Batching on | Change with batching |
+|---|---|---|---|
+| 1 | 355.2 | 127.8 | -64% |
+| 8 | 322.5 | 451.0 | **+40%** |
+| 32 | 212.1 | 219.2 | +3% (noise) |
+| 64 | 197.9 | 187.0 | -6% (noise) |
+
+**Latency (ms, lower is better)**
+
+| Concurrency | p50 off | p50 on | p95 off | p95 on | p99 off | p99 on |
+|---|---|---|---|---|---|---|
+| 1 | 2.50 | 7.06 | 4.93 | 11.70 | 8.80 | 17.19 |
+| 8 | 15.09 | 15.33 | 69.51 | **33.18** | 117.70 | **54.60** |
+| 32 | 98.22 | 86.65 | 452.75 | 459.01 | 687.12 | 696.66 |
+| 64 | 223.99 | 227.58 | 924.41 | 991.28 | 1391.66 | 1577.81 |
+
+What the numbers say, and why:
+
+- **1 request at a time: batching makes it slower.** p50 goes from 2.5 to 7.1 ms, about 4.5 ms more. That matches the 5 ms `max_queue_delay`. With only one request in flight, Triton waits for others to join a batch, none arrive, and it sends a batch of 1 after the timer runs out. Throughput falls by the same ratio, because each request now takes about 3 times as long.
+- **8 at a time: batching helps most.** Throughput rises 40% and the tail halves (p99 118 to 55 ms). The median barely changes (about 15 ms either way). The gain is in the unlucky requests. Without batching, 8 requests share 2 model copies one at a time, so the last ones wait behind several others. With batching, they run together in one or two batches.
+- **32 and 64 at a time: on and off look the same.** The differences (+3%, -6%) are within run-to-run noise. The machine is full: the Python load generator, Triton's HTTP threads and the two model copies all share 2 cores. Batching only helps when requests reach the server faster than the model can handle them. Here the client and the CPU are the limit, not the model.
+- **Throughput drops after 8 (451 to about 200 req/s).** In a healthy system extra users make throughput level off, not fall. It falls here because the overhead grows with the user count. One Python process has to juggle 32 or 64 open connections, and the cores keep switching between the client, Triton and the model. More time goes to that juggling and less to useful work.
+- **The tails explode at 32 and 64 (p99 0.7 to 1.6 s).** Part of each measured latency is time a finished response waits for the busy Python client to read it. This is client overhead, not Triton.
+- **Why this differs from the perf_analyzer run** (about 630 req/s off and 3,100 on at 64): that run had 4 cores instead of 2, a C++ load generator instead of Python, and longer, stabilized measurement windows instead of 2,000 requests per level. Both runs agree on the direction. Batching costs latency at low load and helps once several requests arrive together. The perf_analyzer run shows the gain clearly because its load generator does not use up the CPU.
+- **Single run on a shared machine.** Read these as directions, not exact figures.
 
 ### Through the FastAPI gateway (`/score`, batching on)
 
