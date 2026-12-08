@@ -12,6 +12,18 @@ A bank phones customers about a term deposit, and only about 12% say yes. This p
 
 > **Status:** model, Triton serving, gateway and both benchmarks are done and measured. The gateway has tests with a fake Triton (`tests/`).
 
+## Why this stack
+
+Each piece does one job. Here is what it is, why it is here, and what it buys.
+
+| Piece | What it is | Why it is here | Benefit in this project |
+|---|---|---|---|
+| **ONNX model** | ONNX (Open Neural Network Exchange) is a standard file format for trained models. The scikit-learn model is saved as `model.onnx`. | To separate training from serving. Python and scikit-learn are only needed to train; the server just loads the file. | Triton can run it natively with ONNX Runtime, a fast C++ engine. The same file would also run on a GPU or in another language. |
+| **NVIDIA Triton** | An open-source model server. It loads models from a folder, serves them over HTTP and gRPC, and handles the plumbing around them. | To serve the model the way production systems do, instead of writing a custom Flask server. | Dynamic batching, several model copies at once (2 here), on/off versions of the same model side by side, and built-in metrics (queue time, compute time, batch sizes) with no extra code. |
+| **FastAPI gateway** | A small Python web API in front of Triton. | Triton only understands tensors (50 numbers per customer). Callers should send normal fields like `job: management`. | It checks the input, turns it into the 50 numbers, calls Triton, and applies the business rule (the tuned threshold that turns a probability into "call" or "skip"). Business logic stays out of the model server, so either side can change on its own. |
+| **Dynamic batching** | A Triton setting. Requests that arrive close together are grouped into one batch and the model runs once for all of them. | Running a model once on 8 customers costs only a little more than running it on 1. | Throughput went from about 630 req/s (off) to about 3,100 req/s (on) at 64 concurrent requests, and p99 latency fell from 124 ms to 34 ms. The cost: at very low load each request waits up to 5 ms for others to join (`max_queue_delay`). |
+| **perf_analyzer** | NVIDIA's load-testing tool for Triton. It sends requests at a fixed concurrency and reads Triton's own statistics. | To measure the serving setup with numbers instead of guessing. | Throughput and p50/p95/p99 latency for each load level, plus a split of each request's time into queue time and compute time, and the average batch size. That split is what explains *why* batching helps. See [the row-by-row analysis](docs/perf-analyzer-batching-analysis.md). |
+
 ## How it works
 
 ```mermaid
