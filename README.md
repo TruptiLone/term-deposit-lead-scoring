@@ -148,7 +148,26 @@ All numbers come from `benchmark/bench.py`: 2,000 requests per concurrency level
 
 ### Triton directly: dynamic batching on vs. off
 
-This run used the Python load test (`benchmark/bench.py`) on the 2-core Codespace. Each request carries one customer. The perf_analyzer run further down is a separate, cleaner measurement of the same comparison.
+| Model | Concurrency | Req/s | p50 ms | p95 ms | p99 ms |
+|---|---|---|---|---|---|
+| batching on | 1 | 127.8 | 7.06 | 11.70 | 17.19 |
+| batching off | 1 | 355.2 | 2.50 | 4.93 | 8.80 |
+| batching on | 8 | 451.0 | 15.33 | 33.18 | 54.60 |
+| batching off | 8 | 322.5 | 15.09 | 69.51 | 117.70 |
+| batching on | 32 | 219.2 | 86.65 | 459.01 | 696.66 |
+| batching off | 32 | 212.1 | 98.22 | 452.75 | 687.12 |
+| batching on | 64 | 187.0 | 227.58 | 991.28 | 1577.81 |
+| batching off | 64 | 197.9 | 223.99 | 924.41 | 1391.66 |
+
+What this shows:
+
+- **Low load (1 request at a time):** dynamic batching adds about 4.5 ms of latency. This is consistent with the 5 ms `max_queue_delay_microseconds` setting, because Triton waits briefly for other requests that never arrive.
+- **Moderate load (8 concurrent):** batching gives about 40% more throughput and a much better tail (p99 55 ms vs. 118 ms).
+- **High load (32 and 64):** both configurations are saturated and perform about the same. On this 2-core machine the CPU is the limit, so the differences here are within what I would expect from run-to-run noise.
+
+### Same results, side by side
+
+The table above again, rearranged so batching off and on sit next to each other for each load level. Same run: the Python load test (`benchmark/bench.py`) on the 2-core Codespace, one customer per request. The perf_analyzer run further down is a separate, cleaner measurement of the same comparison.
 
 **Throughput (requests per second, higher is better)**
 
