@@ -131,7 +131,9 @@ To reproduce training:
 
 Citation: Moro, S., Cortez, P., Rita, P. (2014). A data-driven approach to predict the success of bank telemarketing. Decision Support Systems.
 
-## Model results (held-out test split, 9,043 rows)
+## Model results
+
+Results below are from the held-out test split of **9,043 rows**.
 
 | Model | ROC AUC |
 |---|---|
